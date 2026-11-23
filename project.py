@@ -3589,8 +3589,15 @@ def show_material_status_page():
     visible = filter_view(df, applied)
     # Keep raw quantity/status columns intact for the existing filters.
     display = visible[columns].copy()
-    display["인계상황"] = visible.apply(
-        lambda r: material_handover_display(r["입고수량"], r["인계수량"]), axis=1)
+    # 필터 결과가 0건이면 DataFrame.apply(axis=1)가 빈 DataFrame을 반환해
+    # 단일 열 대입 시 ValueError(Columns must be same length as key)가 발생할 수 있다.
+    # 리스트 컴프리헨션으로 항상 1차원 결과를 만들고, 원래 인덱스를 유지한다.
+    display["인계상황"] = pd.Series(
+        [material_handover_display(received, handed)
+         for received, handed in zip(visible["입고수량"], visible["인계수량"])],
+        index=visible.index,
+        dtype="object",
+    )
     st.info("인계상황: 미인계(0개 인계) / 인계중(일부 인계) / 인계완료(전량 인계) · 잔량은 아직 인계하지 않은 수량입니다.")
     st.dataframe(display, use_container_width=True, hide_index=True, height=520,
                  column_config={"인계상황": st.column_config.TextColumn("인계상황 · 인계/입고 · 잔량", width="large")})
