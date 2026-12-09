@@ -2526,101 +2526,6 @@ def show_3part_handover_page():
                 elif selected["available_qty"] <= 0:
                     st.warning("현재 추가로 인계할 수 있는 수량이 없습니다.")
 
-                # 가공불량은 인계와 별도로 발생 즉시 기록합니다.
-                # 다른 LOT의 동일 제품으로 보충할 수 있으므로 인계 가능 수량에서는 차감하지 않습니다.
-                with st.expander("⚠️ 4PART 가공불량 바로 등록", expanded=False):
-                    st.caption(
-                        "선택한 LOT에서 발생한 불량수량만 기록합니다. "
-                        "이 수량은 인계 가능 수량에서 차감되지 않습니다."
-                    )
-                    defect_cols = st.columns(2)
-                    defect_qty = defect_cols[0].number_input(
-                        "가공불량 수량",
-                        min_value=0,
-                        value=0,
-                        step=1,
-                        key=f"handover_defect_qty_{selected_lot}",
-                    )
-                    defect_worker = defect_cols[1].text_input(
-                        "불량 등록 작업자 (4PART)",
-                        key=f"handover_defect_worker_{selected_lot}",
-                    )
-                    defect_date = st.date_input(
-                        "📅 불량 발생 날짜", value=get_now_kst().date(),
-                        key=f"handover_defect_date_{selected_lot}",
-                    )
-                    defect_machine = st.text_input(
-                        "불량 발생 장소 / 기계호기",
-                        placeholder="예: CNC 12호기 / 4PART 가공실",
-                        key=f"handover_defect_machine_{selected_lot}",
-                    )
-                    defect_operator = st.text_input(
-                        "불량 발생 작업자 (직접 입력)",
-                        placeholder="실제 불량이 발생한 작업자의 이름",
-                        key=f"handover_defect_operator_{selected_lot}",
-                    )
-                    defect_reason = st.text_area(
-                        "불량 발생 원인 / 상세 내용",
-                        placeholder="예: 내경 치수 초과, 공구 마모 등",
-                        key=f"handover_defect_reason_{selected_lot}",
-                    )
-                    defect_confirmed = st.checkbox(
-                        f"LOT {selected_lot} / 가공불량 {int(defect_qty):,}개를 확인했습니다.",
-                        key=f"handover_defect_confirm_{selected_lot}",
-                    )
-                    defect_submitted = st.button(
-                        "⚠️ 가공불량 저장",
-                        key=f"handover_defect_submit_{selected_lot}",
-                        use_container_width=True,
-                    )
-
-                if defect_submitted:
-                    defect_worker = str(defect_worker or "").strip()
-                    if int(defect_qty) <= 0:
-                        st.error("가공불량 수량은 1개 이상이어야 합니다.")
-                    elif not defect_worker:
-                        st.error("불량 등록 작업자 이름을 입력해 주세요.")
-                    elif not str(defect_machine or "").strip():
-                        st.error("불량 발생 장소 또는 기계호기를 입력해 주세요.")
-                    elif not str(defect_operator or "").strip():
-                        st.error("불량 발생 작업자 이름을 입력해 주세요.")
-                    elif not str(defect_reason or "").strip():
-                        st.error("불량 발생 원인을 입력해 주세요.")
-                    elif not defect_confirmed:
-                        st.error("LOT와 가공불량 수량 확인란을 체크해 주세요.")
-                    else:
-                        latest_material = get_material_latest_record(selected_lot) or {}
-                        now_kst = get_now_kst()
-                        defect_doc = {
-                            "record_type": "machining_defect",
-                            "lot_no": selected_lot,
-                            "product_name": str(latest_material.get("product_name", selected.get("product_name", "")) or ""),
-                            "spec": str(latest_material.get("spec", selected.get("spec", "")) or ""),
-                            "plan_qty": to_int_safe(latest_material.get("plan_qty"), selected.get("plan_qty", 0)),
-                            "machining_defect_qty": int(defect_qty),
-                            "defect_worker": defect_worker,
-                            "defect_date": defect_date.isoformat(),
-                            "defect_machine": str(defect_machine).strip(),
-                            "defect_operator": str(defect_operator).strip(),
-                            "defect_reason": str(defect_reason).strip(),
-                            "defect_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
-                            "handover_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
-                            "handover_date": now_kst.strftime("%Y-%m-%d"),
-                            "status": "defect_record",
-                            "is_cancelled": False,
-                            "created_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
-                        }
-                        result = get_toss_collection().insert_one(defect_doc)
-                        if not result.inserted_id:
-                            st.error("MongoDB 가공불량 저장 결과를 확인하지 못했습니다.")
-                            st.stop()
-                        st.session_state.handover_flash_message = (
-                            f"{selected_lot} 가공불량 {int(defect_qty):,}개를 기록했습니다."
-                        )
-                        st.session_state.pop("handover_search_results", None)
-                        st.session_state.handover_search_executed = False
-                        st.rerun()
-
                 # 일반 컨테이너를 사용해 수량 변경 시 화면이 즉시 다시 계산되도록 합니다.
                 # 따라서 확인 체크박스 문구도 작업자가 입력한 현재 인계수량으로 바로 바뀝니다.
                 with st.container(border=True):
@@ -3598,6 +3503,22 @@ def show_material_status_page():
         index=visible.index,
         dtype="object",
     )
+    # 기존 표 열은 그대로 유지하고 불량이 있는 LOT의 인계상황 셀에만 수량을 표시합니다.
+    visible_lots = visible["LOT"].astype(str).tolist()
+    defect_totals = {}
+    if visible_lots:
+        defect_pipeline = [
+            {"$match": {"lot_no": {"$in": visible_lots},
+                        "record_type": "machining_defect", "is_cancelled": {"$ne": True},
+                        "status": {"$ne": "cancelled"}}},
+            {"$group": {"_id": "$lot_no", "total": {"$sum": "$machining_defect_qty"}}},
+        ]
+        defect_totals = {str(item["_id"]): to_int_safe(item.get("total"))
+                         for item in get_toss_collection().aggregate(defect_pipeline)}
+    display["인계상황"] = [
+        f"{status} · ⚠️ 불량 {defect_totals[lot]:,}개" if defect_totals.get(lot, 0) > 0 else status
+        for lot, status in zip(visible_lots, display["인계상황"])
+    ]
     st.info("인계상황: 미인계(0개 인계) / 인계중(일부 인계) / 인계완료(전량 인계) · 잔량은 아직 인계하지 않은 수량입니다.")
     st.dataframe(display, use_container_width=True, hide_index=True, height=520,
                  column_config={"인계상황": st.column_config.TextColumn("인계상황 · 인계/입고 · 잔량", width="large")})
@@ -3627,11 +3548,112 @@ def show_material_status_page():
 
 
 
+def show_4part_defect_page():
+    """기존 3PART 인계 화면의 가공불량 등록 기능을 독립 메뉴로 제공합니다."""
+    st.title("⚠️ 4PART 불량 등록")
+    st.caption("입고된 LOT를 검색하여 불량을 기록합니다. 기존 인계수량과 인계 가능수량은 변경하지 않습니다.")
+    message = st.session_state.pop("defect_saved_message", "")
+    if message:
+        st.success(message)
+
+    with st.form("defect_lot_search_form"):
+        keyword = st.text_input("LOT · 품명 · 규격 검색", placeholder="LOT 번호 또는 품명/규격 일부")
+        searched = st.form_submit_button("🔍 불량 등록 LOT 조회", use_container_width=True)
+    if searched:
+        if not keyword.strip():
+            st.warning("LOT, 품명 또는 규격을 입력해 주세요.")
+            st.session_state.pop("defect_search_results", None)
+        else:
+            try:
+                st.session_state.defect_search_results = get_handover_lot_summaries(keyword.strip(), limit=200)
+            except Exception as exc:
+                st.error(f"LOT 검색 오류: {exc}")
+                return
+
+    results = st.session_state.get("defect_search_results")
+    if results is None:
+        st.info("먼저 불량이 발생한 LOT를 검색하세요.")
+        return
+    if not results:
+        st.warning("검색된 입고 LOT가 없습니다.")
+        return
+    option_map = {item["lot_no"]: item for item in results}
+    selected_lot = st.selectbox(
+        "불량 등록 LOT 선택", list(option_map),
+        format_func=lambda lot: (
+            f"{lot} | {option_map[lot].get('product_name', '')} | "
+            f"{option_map[lot].get('spec', '')}"
+        ), key="defect_selected_lot",
+    )
+    selected = option_map[selected_lot]
+    latest_material = get_material_latest_record(selected_lot) or {}
+    current_defects = get_machining_defect_total(selected_lot)
+    a, b, c = st.columns(3)
+    a.metric("계획수량", f"{to_int_safe(selected.get('plan_qty')):,}개")
+    b.metric("누적 입고", f"{get_material_received_total(selected_lot):,}개")
+    c.metric("기존 가공불량", f"{current_defects:,}개")
+
+    with st.form(f"defect_registration_form_{selected_lot}"):
+        st.markdown("#### ⚠️ 4PART 가공불량 등록")
+        st.caption("기존과 동일하게 가공불량은 인계 가능 수량에서 차감하지 않습니다.")
+        cols = st.columns(2)
+        defect_qty = cols[0].number_input("가공불량 수량", min_value=0, value=0, step=1)
+        defect_worker = cols[1].text_input("불량 등록 작업자 (4PART)")
+        defect_date = st.date_input("📅 불량 발생 날짜", value=get_now_kst().date())
+        defect_machine = st.text_input("불량 발생 장소 / 기계호기", placeholder="예: CNC 12호기 / 4PART 가공실")
+        defect_operator = st.text_input("불량 발생 작업자 (직접 입력)", placeholder="실제 불량이 발생한 작업자의 이름")
+        defect_reason = st.text_area("불량 발생 원인 / 상세 내용", placeholder="예: 내경 치수 초과, 공구 마모 등")
+        confirmed = st.checkbox(f"LOT {selected_lot}의 가공불량 수량을 확인했습니다.")
+        submitted = st.form_submit_button("⚠️ 가공불량 저장", use_container_width=True)
+
+    if submitted:
+        if int(defect_qty) <= 0:
+            st.error("가공불량 수량은 1개 이상이어야 합니다.")
+        elif not defect_worker.strip():
+            st.error("불량 등록 작업자 이름을 입력해 주세요.")
+        elif not defect_machine.strip():
+            st.error("불량 발생 장소 또는 기계호기를 입력해 주세요.")
+        elif not defect_operator.strip():
+            st.error("불량 발생 작업자 이름을 입력해 주세요.")
+        elif not defect_reason.strip():
+            st.error("불량 발생 원인을 입력해 주세요.")
+        elif not confirmed:
+            st.error("LOT와 불량 수량 확인란을 체크해 주세요.")
+        else:
+            # 기존 3PART 화면과 동일한 MongoDB 컬렉션/문서 구조를 유지합니다.
+            now_kst = get_now_kst()
+            stamp = now_kst.strftime("%Y-%m-%d %H:%M:%S")
+            defect_doc = {
+                "record_type": "machining_defect", "lot_no": selected_lot,
+                "product_name": str(latest_material.get("product_name", selected.get("product_name", "")) or ""),
+                "spec": str(latest_material.get("spec", selected.get("spec", "")) or ""),
+                "plan_qty": to_int_safe(latest_material.get("plan_qty"), selected.get("plan_qty", 0)),
+                "machining_defect_qty": int(defect_qty), "defect_worker": defect_worker.strip(),
+                "defect_date": defect_date.isoformat(), "defect_machine": defect_machine.strip(),
+                "defect_operator": defect_operator.strip(), "defect_reason": defect_reason.strip(),
+                "defect_at": stamp, "handover_at": stamp,
+                "handover_date": now_kst.strftime("%Y-%m-%d"),
+                "status": "defect_record", "is_cancelled": False, "created_at": stamp,
+            }
+            try:
+                result = get_toss_collection().insert_one(defect_doc)
+            except Exception as exc:
+                st.error(f"MongoDB 가공불량 저장 실패: {exc}")
+                return
+            if not result.inserted_id:
+                st.error("MongoDB 가공불량 저장 결과를 확인하지 못했습니다.")
+                return
+            st.session_state.defect_saved_message = f"{selected_lot} 가공불량 {int(defect_qty):,}개를 기록했습니다."
+            st.session_state.pop("defect_search_results", None)
+            load_material_status.clear()
+            st.rerun()
+
+
 def show_material_receiving_page():
     return show_material_receiving_page_live_qr()
 
 st.sidebar.title("4PART 원자재 관리")
-PAGES = [MATERIAL_MENU_LABEL, HANDOVER_MENU_LABEL, "📋 원자재별 입고·인계 현황"]
+PAGES = [MATERIAL_MENU_LABEL, HANDOVER_MENU_LABEL, "⚠️ 4PART 불량 등록", "📋 원자재별 입고·인계 현황"]
 if "material_page_choice" not in st.session_state:
     st.session_state.material_page_choice = PAGES[0]
 if any(material_query_param(name) for name in ("material_qr", "material_scan", "material_page")):
@@ -3641,5 +3663,7 @@ if page == MATERIAL_MENU_LABEL:
     show_material_receiving_page()
 elif page == HANDOVER_MENU_LABEL:
     show_3part_handover_page()
+elif page == "⚠️ 4PART 불량 등록":
+    show_4part_defect_page()
 else:
     show_material_status_page()
