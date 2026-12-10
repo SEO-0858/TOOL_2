@@ -3526,9 +3526,45 @@ def show_material_status_page():
         for lot, status in zip(visible_lots, display["인계상황"])
     ]
     st.info("인계상황: 미인계(0개 인계) / 인계중(일부 인계) / 인계완료(전량 인계) · 잔량은 아직 인계하지 않은 수량입니다.")
-    st.dataframe(display, use_container_width=True, hide_index=True, height=520,
-                 column_config={"인계상황": st.column_config.TextColumn("인계상황 · 인계/입고 · 잔량", width="large")})
+    # 기존 7열/표 스타일을 유지하면서 행 선택만 활성화합니다.
+    # Streamlit 기본 dataframe은 셀 문자열 내부만 클릭하는 이벤트를 지원하지 않으므로
+    # 불량이 표시된 LOT 행을 클릭하면 표 아래에서 상세 내용을 보여줍니다.
+    selected_event = st.dataframe(
+        display, use_container_width=True, hide_index=True, height=520,
+        column_config={"인계상황": st.column_config.TextColumn("인계상황 · 인계/입고 · 잔량", width="large")},
+        on_select="rerun", selection_mode="single-row", key="material_status_defect_row_selection",
+    )
     st.caption(f"전체 {len(df):,}건 / 표시 {len(visible):,}건 · 열 제목을 클릭하면 표시 결과를 정렬할 수 있습니다.")
+    selected_rows = selected_event.selection.rows
+    if selected_rows:
+        selected_position = selected_rows[0]
+        if 0 <= selected_position < len(display):
+            selected_lot = str(display.iloc[selected_position]["LOT"])
+            selected_defect_qty = defect_totals.get(selected_lot, 0)
+            if selected_defect_qty > 0:
+                with st.expander(f"⚠️ {selected_lot} · 불량 {selected_defect_qty:,}개 상세 내역", expanded=True):
+                    defect_records = list(get_toss_collection().find({
+                        "lot_no": selected_lot,
+                        "record_type": "machining_defect",
+                        "is_cancelled": {"$ne": True},
+                        "status": {"$ne": "cancelled"},
+                    }).sort([("defect_at", -1), ("_id", -1)]))
+                    if defect_records:
+                        for idx, record in enumerate(defect_records, start=1):
+                            st.markdown(f"**불량 기록 {idx} · {to_int_safe(record.get('machining_defect_qty'), 0):,}개**")
+                            info = st.columns(2)
+                            info[0].write(f"**발생일:** {record.get('defect_date') or '-'}")
+                            info[1].write(f"**기계호기/장소:** {record.get('defect_machine') or '-'}")
+                            info[0].write(f"**발생 작업자:** {record.get('defect_operator') or '-'}")
+                            info[1].write(f"**등록 작업자:** {record.get('defect_worker') or '-'}")
+                            st.write(f"**불량 원인:** {record.get('defect_reason') or '-'}")
+                            st.caption(f"등록일시: {record.get('defect_at') or record.get('created_at') or '-'}")
+                            if idx < len(defect_records):
+                                st.divider()
+                    else:
+                        st.info("현재 유효한 불량 기록이 없습니다. 새로고침 후 다시 확인해 주세요.")
+            else:
+                st.caption(f"선택한 LOT {selected_lot}에는 등록된 가공불량이 없습니다.")
     df = visible
     if df.empty: return
     lot = st.selectbox("상세 이력 조회 LOT", df["LOT"].tolist())
