@@ -3395,7 +3395,7 @@ def render_material_status_fullscreen_table(rows, defect_details, defect_totals)
 .filterbox{position:relative;min-width:0}.filterbtn{width:100%;border:1px solid #d1d9e4;border-radius:6px;background:#fff;padding:9px 5px;font-size:12px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .filterbtn.active{background:#e9f3ff;border-color:#4587ce;color:#17548b}.filterpanel{display:none;position:absolute;z-index:9;top:calc(100% + 3px);left:0;min-width:235px;max-width:min(340px,90vw);background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px #0002;padding:10px;font-size:12px}
 .filterpanel.open{display:block}.filterpanel input{width:100%;padding:7px;margin:4px 0;border:1px solid #cbd5e1;border-radius:5px}.filterpanel button{border:1px solid #cbd5e1;border-radius:5px;background:#f8fafc;padding:7px 9px;cursor:pointer;margin:3px 3px 3px 0}
-.filterpanel .hint{color:#64748b;font-size:11px;margin:5px 0}.filtertitle{font-weight:600;margin:4px 0}.tablewrap{flex:1;min-height:0;overflow:auto;border:1px solid #dce3eb}
+.filterpanel .hint{color:#64748b;font-size:11px;margin:5px 0}.status-option{display:flex;align-items:center;gap:8px;padding:6px 2px;cursor:pointer}.status-option input{width:auto;margin:0;accent-color:#2563eb}.status-options{padding:7px 0;border-bottom:1px solid #e2e8f0;margin-bottom:7px}.filtertitle{font-weight:600;margin:4px 0}.tablewrap{flex:1;min-height:0;overflow:auto;border:1px solid #dce3eb}
 table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
 th{background:#f6f8fa;position:sticky;top:0;z-index:1;text-align:left;cursor:pointer;border-bottom:1px solid #dce3eb;padding:11px 10px;font-weight:600}
 td{border-bottom:1px solid #edf0f3;padding:10px;max-width:400px;overflow:hidden;text-overflow:ellipsis}
@@ -3415,7 +3415,7 @@ tr:nth-child(even){background:#fafbfc}tbody tr:hover{background:#edf5ff}
 const data=__PAYLOAD__;
 const cols=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황'];
 const labels=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황 · 인계/입고 · 잔량'];
-let items=data.rows.slice(),sortCol='',ascending=true;const filterValues={};const dateRanges={};
+let items=data.rows.slice(),sortCol='',ascending=true;const filterValues={};const dateRanges={};const handoverStatuses=new Set();
 const body=document.getElementById('body'), overlay=document.getElementById('overlay');
 function textEl(tag,text,cls){const el=document.createElement(tag);el.textContent=String(text??'');if(cls)el.className=cls;return el}
 function showDefect(lot){const list=data.details[lot]||[];if(!list.length)return;
@@ -3428,11 +3428,12 @@ function compareValues(a,b){return String(a??'').localeCompare(String(b??''),'ko
 function applyView(){
  items=data.rows.filter(row=>cols.every(k=>{
    if(k==='입고일' && dateRanges[k]){const v=String(row[k]??'').slice(0,10);const d=dateRanges[k];if(d.start&&v<d.start)return false;if(d.end&&v>d.end)return false;}
+   if(k==='인계상황'&&handoverStatuses.size){const value=String(row[k]??'');const status=value.startsWith('미인계')?'미인계':value.startsWith('인계중')?'인계중':value.startsWith('인계완료')?'인계완료':'';if(!handoverStatuses.has(status))return false;}
    const term=String(filterValues[k]??'').trim().toLocaleLowerCase('ko');return !term||String(row[k]??'').toLocaleLowerCase('ko').includes(term);
  }));
  if(sortCol)items.sort((a,b)=>compareValues(a[sortCol],b[sortCol])*(ascending?1:-1));
  render();document.getElementById('count').textContent='표시 '+items.length.toLocaleString('ko-KR')+' / 전체 '+data.rows.length.toLocaleString('ko-KR')+'건 · 불량 LOT 번호를 클릭하면 상세 조회';
- cols.forEach(k=>{const b=document.getElementById('filterbtn-'+cols.indexOf(k));if(b)b.classList.toggle('active',!!filterValues[k]||(k==='입고일'&&!!(dateRanges[k]?.start||dateRanges[k]?.end)))});
+ cols.forEach(k=>{const b=document.getElementById('filterbtn-'+cols.indexOf(k));if(b)b.classList.toggle('active',!!filterValues[k]||(k==='인계상황'&&handoverStatuses.size>0)||(k==='입고일'&&!!(dateRanges[k]?.start||dateRanges[k]?.end)))});
 }
 function setSort(k,asc){sortCol=k;ascending=asc;applyView();closePanels();}
 function closePanels(){document.querySelectorAll('.filterpanel.open').forEach(p=>p.classList.remove('open'));}
@@ -3443,7 +3444,12 @@ cols.forEach((k,i)=>{
  btn.addEventListener('click',e=>{e.stopPropagation();const was=panel.classList.contains('open');closePanels();if(!was)panel.classList.add('open')});
  const title=textEl('div',labels[i]+' 검색 / 정렬','filtertitle');panel.appendChild(title);
  const asc=textEl('button','▲ 오름차순'),desc=textEl('button','▼ 내림차순');asc.onclick=()=>setSort(k,true);desc.onclick=()=>setSort(k,false);panel.append(asc,desc);
- if(k==='입고일'){
+ if(k==='인계상황'){
+  panel.appendChild(textEl('div','상태 복수 선택 (선택한 상태만 표시)','hint'));
+  const choices=textEl('div','','status-options');
+  ['미인계','인계중','인계완료'].forEach(status=>{const label=textEl('label','','status-option');const check=document.createElement('input');check.type='checkbox';check.value=status;check.checked=handoverStatuses.has(status);check.addEventListener('change',()=>{if(check.checked)handoverStatuses.add(status);else handoverStatuses.delete(status);applyView()});label.append(check,textEl('span',status));choices.appendChild(label)});panel.appendChild(choices);
+  panel.appendChild(textEl('div','아무것도 선택하지 않으면 세 상태 모두 표시합니다.','hint'));
+ }else if(k==='입고일'){
   panel.appendChild(textEl('div','입고일 시작 ~ 종료','hint'));
   const a=document.createElement('input'),b=document.createElement('input');a.type='date';b.type='date';a.setAttribute('aria-label','시작일');b.setAttribute('aria-label','종료일');
   a.addEventListener('change',()=>{dateRanges[k]={...(dateRanges[k]||{}),start:a.value};applyView()});
@@ -3453,7 +3459,7 @@ cols.forEach((k,i)=>{
   inp.addEventListener('input',()=>{filterValues[k]=inp.value;applyView()});panel.appendChild(inp);
   panel.appendChild(textEl('div','입력한 문자가 포함된 행만 표시합니다.','hint'));
  }
- const clear=textEl('button','이 열 초기화');clear.onclick=()=>{delete filterValues[k];delete dateRanges[k];panel.querySelectorAll('input').forEach(x=>x.value='');applyView();closePanels()};panel.appendChild(clear);
+ const clear=textEl('button','이 열 초기화');clear.onclick=()=>{delete filterValues[k];delete dateRanges[k];if(k==='인계상황')handoverStatuses.clear();panel.querySelectorAll('input').forEach(x=>{if(x.type==='checkbox')x.checked=false;else x.value=''});applyView();closePanels()};panel.appendChild(clear);
  box.append(btn,panel);filterbar.appendChild(box);
 });
 document.addEventListener('click',e=>{if(!e.target.closest('.filterbox'))closePanels()});
