@@ -3391,7 +3391,11 @@ def render_material_status_fullscreen_table(rows, defect_details, defect_totals)
 .shell{height:100%;display:flex;flex-direction:column;background:white;position:relative}
 .toolbar{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid #dce3eb;border-bottom:0;gap:10px}
 .small{font-size:12px;color:#64748b}.full{border:1px solid #cbd5e1;background:#f8fafc;padding:7px 12px;border-radius:6px;cursor:pointer;font-weight:bold}
-.tablewrap{flex:1;min-height:0;overflow:auto;border:1px solid #dce3eb}
+.filters{display:grid;grid-template-columns:1.15fr 1.6fr 2.3fr .9fr 1fr 1fr 1.7fr;gap:7px;padding:8px 9px;border:1px solid #dce3eb;border-bottom:0;background:#fff}
+.filterbox{position:relative;min-width:0}.filterbtn{width:100%;border:1px solid #d1d9e4;border-radius:6px;background:#fff;padding:9px 5px;font-size:12px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filterbtn.active{background:#e9f3ff;border-color:#4587ce;color:#17548b}.filterpanel{display:none;position:absolute;z-index:9;top:calc(100% + 3px);left:0;min-width:235px;max-width:min(340px,90vw);background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px #0002;padding:10px;font-size:12px}
+.filterpanel.open{display:block}.filterpanel input{width:100%;padding:7px;margin:4px 0;border:1px solid #cbd5e1;border-radius:5px}.filterpanel button{border:1px solid #cbd5e1;border-radius:5px;background:#f8fafc;padding:7px 9px;cursor:pointer;margin:3px 3px 3px 0}
+.filterpanel .hint{color:#64748b;font-size:11px;margin:5px 0}.filtertitle{font-weight:600;margin:4px 0}.tablewrap{flex:1;min-height:0;overflow:auto;border:1px solid #dce3eb}
 table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
 th{background:#f6f8fa;position:sticky;top:0;z-index:1;text-align:left;cursor:pointer;border-bottom:1px solid #dce3eb;padding:11px 10px;font-weight:600}
 td{border-bottom:1px solid #edf0f3;padding:10px;max-width:400px;overflow:hidden;text-overflow:ellipsis}
@@ -3403,15 +3407,15 @@ tr:nth-child(even){background:#fafbfc}tbody tr:hover{background:#edf5ff}
 .close{border:0;background:#f1f5f9;border-radius:5px;font-size:22px;cursor:pointer;padding:2px 10px}
 .modalbody{padding:16px 18px;overflow:auto;font-size:14px}.record{border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin:10px 0;white-space:normal}
 .record p{margin:7px 0;overflow-wrap:anywhere}.empty{padding:20px;color:#64748b}
-:fullscreen .shell{height:100vh}:fullscreen .toolbar{padding:13px}:fullscreen table{font-size:14px}
+:fullscreen .shell{height:100vh}:fullscreen .filters{padding:12px 10px}:fullscreen .filterbtn{font-size:14px;padding:11px 5px}:fullscreen .toolbar{padding:13px}:fullscreen table{font-size:14px}
 </style></head><body><div class="shell" id="shell"><div class="toolbar"><span class="small" id="count"></span><button class="full" id="fullscreen">⛶ 전체화면</button></div>
-<div class="tablewrap"><table><thead><tr id="headers"></tr></thead><tbody id="body"></tbody></table></div>
+<div class="filters" id="filters"></div><div class="tablewrap"><table><thead><tr id="headers"></tr></thead><tbody id="body"></tbody></table></div>
 <div class="overlay" id="overlay"><div class="modal" role="dialog" aria-modal="true" aria-label="불량 상세 내역"><div class="modalhead"><span id="modalTitle"></span><button class="close" id="close" aria-label="닫기">×</button></div><div class="modalbody" id="modalBody"></div></div></div></div>
 <script>
 const data=__PAYLOAD__;
 const cols=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황'];
 const labels=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황 · 인계/입고 · 잔량'];
-let items=data.rows.slice(),sortCol='',ascending=true;
+let items=data.rows.slice(),sortCol='',ascending=true;const filterValues={};const dateRanges={};
 const body=document.getElementById('body'), overlay=document.getElementById('overlay');
 function textEl(tag,text,cls){const el=document.createElement(tag);el.textContent=String(text??'');if(cls)el.className=cls;return el}
 function showDefect(lot){const list=data.details[lot]||[];if(!list.length)return;
@@ -3420,15 +3424,48 @@ function showDefect(lot){const list=data.details[lot]||[];if(!list.length)return
  list.forEach((r,i)=>{const box=textEl('div','','record');box.appendChild(textEl('strong','불량 기록 '+(i+1)+' · '+r.qty+'개'));
  [['발생일',r.date],['기계호기/장소',r.machine],['발생 작업자',r.operator],['등록 작업자',r.worker],['불량 원인',r.reason],['등록일시',r.registered]].forEach(([k,v])=>box.appendChild(textEl('p',k+': '+v)));out.appendChild(box)});
  overlay.classList.add('open');document.getElementById('close').focus();}
+function compareValues(a,b){return String(a??'').localeCompare(String(b??''),'ko',{numeric:true});}
+function applyView(){
+ items=data.rows.filter(row=>cols.every(k=>{
+   if(k==='입고일' && dateRanges[k]){const v=String(row[k]??'').slice(0,10);const d=dateRanges[k];if(d.start&&v<d.start)return false;if(d.end&&v>d.end)return false;}
+   const term=String(filterValues[k]??'').trim().toLocaleLowerCase('ko');return !term||String(row[k]??'').toLocaleLowerCase('ko').includes(term);
+ }));
+ if(sortCol)items.sort((a,b)=>compareValues(a[sortCol],b[sortCol])*(ascending?1:-1));
+ render();document.getElementById('count').textContent='표시 '+items.length.toLocaleString('ko-KR')+' / 전체 '+data.rows.length.toLocaleString('ko-KR')+'건 · 불량 LOT 번호를 클릭하면 상세 조회';
+ cols.forEach(k=>{const b=document.getElementById('filterbtn-'+cols.indexOf(k));if(b)b.classList.toggle('active',!!filterValues[k]||(k==='입고일'&&!!(dateRanges[k]?.start||dateRanges[k]?.end)))});
+}
+function setSort(k,asc){sortCol=k;ascending=asc;applyView();closePanels();}
+function closePanels(){document.querySelectorAll('.filterpanel.open').forEach(p=>p.classList.remove('open'));}
+const filterbar=document.getElementById('filters');
+cols.forEach((k,i)=>{
+ const box=textEl('div','','filterbox'),btn=textEl('button',labels[i]+' ▼','filterbtn');btn.type='button';btn.id='filterbtn-'+i;
+ const panel=textEl('div','','filterpanel');
+ btn.addEventListener('click',e=>{e.stopPropagation();const was=panel.classList.contains('open');closePanels();if(!was)panel.classList.add('open')});
+ const title=textEl('div',labels[i]+' 검색 / 정렬','filtertitle');panel.appendChild(title);
+ const asc=textEl('button','▲ 오름차순'),desc=textEl('button','▼ 내림차순');asc.onclick=()=>setSort(k,true);desc.onclick=()=>setSort(k,false);panel.append(asc,desc);
+ if(k==='입고일'){
+  panel.appendChild(textEl('div','입고일 시작 ~ 종료','hint'));
+  const a=document.createElement('input'),b=document.createElement('input');a.type='date';b.type='date';a.setAttribute('aria-label','시작일');b.setAttribute('aria-label','종료일');
+  a.addEventListener('change',()=>{dateRanges[k]={...(dateRanges[k]||{}),start:a.value};applyView()});
+  b.addEventListener('change',()=>{dateRanges[k]={...(dateRanges[k]||{}),end:b.value};applyView()});panel.append(a,b);
+ }else{
+  const inp=document.createElement('input');inp.type='search';inp.placeholder='포함할 검색어 입력';inp.setAttribute('aria-label',labels[i]+' 검색');
+  inp.addEventListener('input',()=>{filterValues[k]=inp.value;applyView()});panel.appendChild(inp);
+  panel.appendChild(textEl('div','입력한 문자가 포함된 행만 표시합니다.','hint'));
+ }
+ const clear=textEl('button','이 열 초기화');clear.onclick=()=>{delete filterValues[k];delete dateRanges[k];panel.querySelectorAll('input').forEach(x=>x.value='');applyView();closePanels()};panel.appendChild(clear);
+ box.append(btn,panel);filterbar.appendChild(box);
+});
+document.addEventListener('click',e=>{if(!e.target.closest('.filterbox'))closePanels()});
 function render(){body.replaceChildren();const frag=document.createDocumentFragment();items.forEach(row=>{const tr=document.createElement('tr');cols.forEach(k=>{const td=document.createElement('td');const value=row[k]??'';
  if(k==='LOT'){const a=textEl('span',value,'lot'+(data.totals[value]>0?'':' no-defect'));if(data.totals[value]>0){a.tabIndex=0;a.setAttribute('role','button');a.title='불량 상세 보기';a.addEventListener('click',()=>showDefect(value));a.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showDefect(value)}})}td.appendChild(a)}
  else td.appendChild(textEl('span',value,k==='인계상황'&&String(value).includes('⚠️')?'defect':''));tr.appendChild(td)});frag.appendChild(tr)});body.appendChild(frag);}
-const header=document.getElementById('headers');cols.forEach((k,i)=>{const th=textEl('th',labels[i]);th.addEventListener('click',()=>{ascending=sortCol===k?!ascending:true;sortCol=k;items.sort((a,b)=>String(a[k]??'').localeCompare(String(b[k]??''),'ko',{numeric:true})*(ascending?1:-1));render()});header.appendChild(th)});
+const header=document.getElementById('headers');cols.forEach((k,i)=>{const th=textEl('th',labels[i]);th.addEventListener('click',()=>setSort(k,sortCol===k?!ascending:true));header.appendChild(th)});
 document.getElementById('count').textContent='표시 '+items.length.toLocaleString('ko-KR')+'건 · 불량 LOT 번호를 클릭하면 상세 조회';
 document.getElementById('close').onclick=()=>overlay.classList.remove('open');overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.classList.remove('open')});document.addEventListener('keydown',e=>{if(e.key==='Escape')overlay.classList.remove('open')});
 const fs=document.getElementById('fullscreen');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen()}else{await document.getElementById('shell').requestFullscreen()}}catch(e){alert('이 브라우저에서는 표 전체화면 전환이 제한됩니다. Chrome/Edge에서 열어주세요.')}});
 document.addEventListener('fullscreenchange',()=>{fs.textContent=document.fullscreenElement?'⛶ 전체화면 닫기':'⛶ 전체화면'});
-render();
+applyView();
 </script></body></html>'''
     components.html(template.replace("__PAYLOAD__", payload), height=575, scrolling=False)
 
