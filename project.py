@@ -1734,6 +1734,7 @@ def get_machining_defect_total(lot_no):
             "$match": {
                 "lot_no": lot_no,
                 "record_type": "machining_defect",
+                "is_cancelled": {"$ne": True}, "status": {"$ne": "cancelled"},
             }
         },
         {
@@ -1771,7 +1772,8 @@ def get_handover_history_bulk_totals(lot_numbers, original_ids):
         ]
         handovers = {str(r["_id"]): max(to_int_safe(r.get("total"), 0), 0) for r in toss.aggregate(pipeline)}
         pipeline = [
-            {"$match": {"lot_no": {"$in": lot_numbers}, "record_type": "machining_defect"}},
+            {"$match": {"lot_no": {"$in": lot_numbers}, "record_type": "machining_defect",
+                        "is_cancelled": {"$ne": True}, "status": {"$ne": "cancelled"}}},
             {"$group": {"_id": "$lot_no", "total": {"$sum": "$machining_defect_qty"}}},
         ]
         defects = {str(r["_id"]): to_int_safe(r.get("total"), 0) for r in toss.aggregate(pipeline)}
@@ -2672,6 +2674,10 @@ def show_3part_handover_page():
                                 st.write(f"**장소/기계호기:** {record.get('defect_machine') or '기존 기록: 미입력'}")
                                 st.write(f"**발생 작업자:** {record.get('defect_operator') or '기존 기록: 미입력'}")
                                 st.write(f"**불량 원인:** {record.get('defect_reason') or '기존 기록: 미입력'}")
+                                if record.get("edit_history"):
+                                    st.caption(f"📝 수정 {len(record['edit_history'])}회 · 최종 수정: "
+                                               f"{record.get('last_edited_at', '-')} / "
+                                               f"{record.get('last_edited_by', '-')}")
 
                         elif is_return:
                             status_text = "❌ 계산 제외" if cancelled else "↩ 일부 반품"
@@ -3592,6 +3598,104 @@ def show_4part_defect_page():
     a.metric("계획수량", f"{to_int_safe(selected.get('plan_qty')):,}개")
     b.metric("누적 입고", f"{get_material_received_total(selected_lot):,}개")
     c.metric("기존 가공불량", f"{current_defects:,}개")
+
+    # 기존 불량 기록은 삭제하거나 새로 중복 등록하지 않고 원본 문서를 수정합니다.
+    st.markdown("#### 📝 기존 불량 기록 조회 · 수정")
+    defect_records = list(get_toss_collection().find(
+        {"lot_no": selected_lot, "record_type": "machining_defect",
+         "is_cancelled": {"$ne": True}, "status": {"$ne": "cancelled"}}
+    ).sort([("defect_at", -1), ("_id", -1)]).limit(300))
+    if defect_records:
+        record_map = {str(record["_id"]): record for record in defect_records}
+        selected_record_id = st.selectbox(
+            "수정할 불량 기록 선택 (등록일시 · 발생일 · 수량)",
+            options=[""] + list(record_map),
+            format_func=lambda rid: "기록을 선택하세요" if not rid else (
+                f"{record_map[rid].get('defect_at', '-') } | "
+                f"발생 {record_map[rid].get('defect_date', '-')} | "
+                f"{to_int_safe(record_map[rid].get('machining_defect_qty'), 0)}개"
+            ),
+            key=f"defect_edit_record_{selected_lot}",
+        )
+        if selected_record_id:
+            old_record = record_map[selected_record_id]
+            old_qty = to_int_safe(old_record.get("machining_defect_qty"), 0)
+            old_date_text = str(old_record.get("defect_date") or "")[:10]
+            try:
+                old_date = datetime.date.fromisoformat(old_date_text)
+            except ValueError:
+                old_date = get_now_kst().date()
+            with st.form(f"defect_edit_form_{selected_record_id}"):
+                st.caption("기존 기록의 수량과 상세 정보를 수정합니다. 변경 전 값은 수정 이력에 보존됩니다.")
+                edit_qty = st.number_input("수정할 불량 수량", min_value=1, value=max(1, old_qty), step=1)
+                edit_date = st.date_input("불량 발생 날짜 수정", value=old_date)
+                edit_machine = st.text_input("장소 / 기계호기 수정", value=str(old_record.get("defect_machine") or ""))
+                edit_operator = st.text_input("불량 발생 작업자 수정", value=str(old_record.get("defect_operator") or ""))
+                edit_reason = st.text_area("불량 발생 원인 수정", value=str(old_record.get("defect_reason") or ""))
+                edit_by = st.text_input("수정 작업자 (필수)")
+                edit_note = st.text_input("수정 사유 (필수)", placeholder="예: 수량 2개 → 1개 입력 정정")
+                edit_confirmed = st.checkbox("선택한 LOT와 수정 내용을 확인했습니다.")
+                edit_submit = st.form_submit_button("💾 선택한 불량 기록 수정 저장", use_container_width=True)
+            if edit_submit:
+                if not edit_by.strip() or not edit_note.strip() or not edit_confirmed:
+                    st.error("수정 작업자·수정 사유를 입력하고 확인란을 체크해 주세요.")
+                elif not edit_machine.strip() or not edit_operator.strip() or not edit_reason.strip():
+                    st.error("기계호기·발생 작업자·불량 원인을 입력해 주세요.")
+                else:
+                    old_fields = {key: old_record.get(key) for key in (
+                        "machining_defect_qty", "defect_date", "defect_machine",
+                        "defect_operator", "defect_reason")}
+                    new_fields = {
+                        "machining_defect_qty": int(edit_qty),
+                        "defect_date": edit_date.isoformat(),
+                        "defect_machine": edit_machine.strip(),
+                        "defect_operator": edit_operator.strip(),
+                        "defect_reason": edit_reason.strip(),
+                    }
+                    if all(old_fields[key] == new_fields[key] for key in new_fields):
+                        st.info("변경된 내용이 없습니다.")
+                    else:
+                        now_stamp = get_now_kst().strftime("%Y-%m-%d %H:%M:%S")
+                        audit = {"edited_at": now_stamp, "edited_by": edit_by.strip(),
+                                 "edit_reason": edit_note.strip(), "before": old_fields,
+                                 "after": new_fields}
+                        # 화면 조회 후 다른 사용자가 수정했으면 덮어쓰지 않습니다.
+                        condition = {"_id": old_record["_id"], "lot_no": selected_lot,
+                                     "record_type": "machining_defect",
+                                     "is_cancelled": {"$ne": True}, "status": {"$ne": "cancelled"},
+                                     "edit_version": old_record.get("edit_version", 0)}
+                        if "edit_version" not in old_record:
+                            condition["edit_version"] = {"$exists": False}
+                        try:
+                            outcome = get_toss_collection().update_one(
+                                condition, {"$set": {**new_fields, "last_edited_at": now_stamp,
+                                                     "last_edited_by": edit_by.strip()},
+                                            "$push": {"edit_history": audit},
+                                            "$inc": {"edit_version": 1}})
+                        except Exception as exc:
+                            st.error(f"불량 기록 수정 실패: {exc}")
+                        else:
+                            if outcome.modified_count != 1:
+                                st.error("다른 작업자가 기록을 변경했거나 기록이 존재하지 않습니다. 새로 조회해 주세요.")
+                            else:
+                                load_material_status.clear()
+                                st.session_state.defect_saved_message = (
+                                    f"{selected_lot} 불량 기록 수정 완료: {old_qty}개 → {int(edit_qty)}개"
+                                )
+                                st.rerun()
+            if old_record.get("edit_history"):
+                with st.expander(f"🕘 이 기록의 수정 이력 ({len(old_record['edit_history'])}건)"):
+                    for item in reversed(old_record["edit_history"]):
+                        before = item.get("before") or {}
+                        after = item.get("after") or {}
+                        st.write(f"{item.get('edited_at', '-')} / {item.get('edited_by', '-')} / "
+                                 f"{item.get('edit_reason', '-')}")
+                        st.caption(f"수량 {before.get('machining_defect_qty', '-')}개 → "
+                                   f"{after.get('machining_defect_qty', '-')}개")
+    else:
+        st.info("이 LOT에 등록된 불량 기록이 없습니다.")
+    st.divider()
+    st.markdown("#### ➕ 새로운 가공불량 기록")
 
     with st.form(f"defect_registration_form_{selected_lot}"):
         st.markdown("#### ⚠️ 4PART 가공불량 등록")
