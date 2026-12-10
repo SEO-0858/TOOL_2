@@ -3375,6 +3375,64 @@ def show_material_defect_detail_dialog(lot_no):
     st.caption("창 오른쪽 위 × 버튼을 누르면 현황표로 돌아갑니다.")
 
 
+def render_material_status_fullscreen_table(rows, defect_details, defect_totals):
+    """확대 표 내부에서 직접 LOT 불량 상세를 여는 읽기 전용 HTML 표."""
+    payload = json.dumps({
+        "rows": rows,
+        "details": defect_details,
+        "totals": defect_totals,
+    }, ensure_ascii=False, default=str).replace("<", "\\u003c").replace(">", "\\u003e")
+    # Streamlit의 components.html은 iframe을 사용합니다. Fullscreen API는
+    # 사용자 클릭으로 호출하며, 브라우저 정책이 막으면 안내 문구를 보여줍니다.
+    template = r'''<!doctype html><html lang="ko"><head><meta charset="utf-8"/>
+<style>
+:root{font-family:Arial,'Malgun Gothic',sans-serif;color:#263445;color-scheme:light}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:white}
+.shell{height:100%;display:flex;flex-direction:column;background:white;position:relative}
+.toolbar{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border:1px solid #dce3eb;border-bottom:0;gap:10px}
+.small{font-size:12px;color:#64748b}.full{border:1px solid #cbd5e1;background:#f8fafc;padding:7px 12px;border-radius:6px;cursor:pointer;font-weight:bold}
+.tablewrap{flex:1;min-height:0;overflow:auto;border:1px solid #dce3eb}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
+th{background:#f6f8fa;position:sticky;top:0;z-index:1;text-align:left;cursor:pointer;border-bottom:1px solid #dce3eb;padding:11px 10px;font-weight:600}
+td{border-bottom:1px solid #edf0f3;padding:10px;max-width:400px;overflow:hidden;text-overflow:ellipsis}
+tr:nth-child(even){background:#fafbfc}tbody tr:hover{background:#edf5ff}
+.lot{font-weight:600;color:#1662b4;text-decoration:underline;cursor:pointer}.lot.no-defect{color:#334155;text-decoration:none}
+.defect{color:#b45309;font-weight:600}.overlay{display:none;position:absolute;inset:0;background:rgba(10,20,30,.45);z-index:10;align-items:center;justify-content:center;padding:18px}
+.overlay.open{display:flex}.modal{background:white;border-radius:10px;width:min(760px,100%);max-height:90%;display:flex;flex-direction:column;box-shadow:0 12px 40px #0004}
+.modalhead{padding:14px 18px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;font-weight:bold}
+.close{border:0;background:#f1f5f9;border-radius:5px;font-size:22px;cursor:pointer;padding:2px 10px}
+.modalbody{padding:16px 18px;overflow:auto;font-size:14px}.record{border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin:10px 0;white-space:normal}
+.record p{margin:7px 0;overflow-wrap:anywhere}.empty{padding:20px;color:#64748b}
+:fullscreen .shell{height:100vh}:fullscreen .toolbar{padding:13px}:fullscreen table{font-size:14px}
+</style></head><body><div class="shell" id="shell"><div class="toolbar"><span class="small" id="count"></span><button class="full" id="fullscreen">⛶ 전체화면</button></div>
+<div class="tablewrap"><table><thead><tr id="headers"></tr></thead><tbody id="body"></tbody></table></div>
+<div class="overlay" id="overlay"><div class="modal" role="dialog" aria-modal="true" aria-label="불량 상세 내역"><div class="modalhead"><span id="modalTitle"></span><button class="close" id="close" aria-label="닫기">×</button></div><div class="modalbody" id="modalBody"></div></div></div></div>
+<script>
+const data=__PAYLOAD__;
+const cols=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황'];
+const labels=['LOT','품명','규격','계획수량','입고일','입고상황','인계상황 · 인계/입고 · 잔량'];
+let items=data.rows.slice(),sortCol='',ascending=true;
+const body=document.getElementById('body'), overlay=document.getElementById('overlay');
+function textEl(tag,text,cls){const el=document.createElement(tag);el.textContent=String(text??'');if(cls)el.className=cls;return el}
+function showDefect(lot){const list=data.details[lot]||[];if(!list.length)return;
+ document.getElementById('modalTitle').textContent='⚠️ LOT '+lot+' · 누적 가공불량 '+(data.totals[lot]||0)+'개';
+ const out=document.getElementById('modalBody');out.replaceChildren();
+ list.forEach((r,i)=>{const box=textEl('div','','record');box.appendChild(textEl('strong','불량 기록 '+(i+1)+' · '+r.qty+'개'));
+ [['발생일',r.date],['기계호기/장소',r.machine],['발생 작업자',r.operator],['등록 작업자',r.worker],['불량 원인',r.reason],['등록일시',r.registered]].forEach(([k,v])=>box.appendChild(textEl('p',k+': '+v)));out.appendChild(box)});
+ overlay.classList.add('open');document.getElementById('close').focus();}
+function render(){body.replaceChildren();const frag=document.createDocumentFragment();items.forEach(row=>{const tr=document.createElement('tr');cols.forEach(k=>{const td=document.createElement('td');const value=row[k]??'';
+ if(k==='LOT'){const a=textEl('span',value,'lot'+(data.totals[value]>0?'':' no-defect'));if(data.totals[value]>0){a.tabIndex=0;a.setAttribute('role','button');a.title='불량 상세 보기';a.addEventListener('click',()=>showDefect(value));a.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showDefect(value)}})}td.appendChild(a)}
+ else td.appendChild(textEl('span',value,k==='인계상황'&&String(value).includes('⚠️')?'defect':''));tr.appendChild(td)});frag.appendChild(tr)});body.appendChild(frag);}
+const header=document.getElementById('headers');cols.forEach((k,i)=>{const th=textEl('th',labels[i]);th.addEventListener('click',()=>{ascending=sortCol===k?!ascending:true;sortCol=k;items.sort((a,b)=>String(a[k]??'').localeCompare(String(b[k]??''),'ko',{numeric:true})*(ascending?1:-1));render()});header.appendChild(th)});
+document.getElementById('count').textContent='표시 '+items.length.toLocaleString('ko-KR')+'건 · 불량 LOT 번호를 클릭하면 상세 조회';
+document.getElementById('close').onclick=()=>overlay.classList.remove('open');overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.classList.remove('open')});document.addEventListener('keydown',e=>{if(e.key==='Escape')overlay.classList.remove('open')});
+const fs=document.getElementById('fullscreen');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen()}else{await document.getElementById('shell').requestFullscreen()}}catch(e){alert('이 브라우저에서는 표 전체화면 전환이 제한됩니다. Chrome/Edge에서 열어주세요.')}});
+document.addEventListener('fullscreenchange',()=>{fs.textContent=document.fullscreenElement?'⛶ 전체화면 닫기':'⛶ 전체화면'});
+render();
+</script></body></html>'''
+    components.html(template.replace("__PAYLOAD__", payload), height=575, scrolling=False)
+
+
 def show_material_status_page():
     st.title("📋 원자재별 입고·인계 현황 · V1.4C")
     st.caption("화면 버전: V1.4C · 인계상황 한글 표시 / LOT 상세 이력 한글화 적용")
@@ -3554,39 +3612,31 @@ def show_material_status_page():
         for lot, status in zip(visible_lots, display["인계상황"])
     ]
     st.info("인계상황: 미인계(0개 인계) / 인계중(일부 인계) / 인계완료(전량 인계) · 잔량은 아직 인계하지 않은 수량입니다.")
-    # 기존 7열/표 스타일을 유지하면서 행 선택만 활성화합니다.
-    # Streamlit 기본 dataframe은 LOT 셀만의 클릭 이벤트를 지원하지 않으므로
-    # LOT가 있는 행을 선택하면 불량 상세 팝업을 엽니다.
-    selected_event = st.dataframe(
-        display, use_container_width=True, hide_index=True, height=520,
-        column_config={"인계상황": st.column_config.TextColumn("인계상황 · 인계/입고 · 잔량", width="large")},
-        on_select="rerun", selection_mode="single-row", key="material_status_defect_row_selection",
-    )
-    st.caption(f"전체 {len(df):,}건 / 표시 {len(visible):,}건 · 열 제목을 클릭하면 표시 결과를 정렬할 수 있습니다.")
-    selected_rows = selected_event.selection.rows
-    if selected_rows:
-        selected_position = selected_rows[0]
-        if 0 <= selected_position < len(display):
-            selected_lot = str(display.iloc[selected_position]["LOT"])
-            selected_defect_qty = defect_totals.get(selected_lot, 0)
-            if selected_defect_qty > 0:
-                show_material_defect_detail_dialog(selected_lot)
-            else:
-                st.caption(f"선택한 LOT {selected_lot}에는 등록된 가공불량이 없습니다.")
-    # 전체 화면 확대 모드에서는 Streamlit의 Python 팝업이 확대 표 위에
-    # 바로 나타나지 않을 수 있습니다. 표 구조를 바꾸지 않고 별도 조회 경로를 둡니다.
-    defect_lots_in_view = [lot_no for lot_no in visible_lots if defect_totals.get(lot_no, 0) > 0]
-    if defect_lots_in_view:
-        with st.expander("⚠️ 불량 LOT 바로 조회 (전체 화면에서도 사용)", expanded=False):
-            st.caption("표를 전체 화면으로 보던 중이라면 확대 화면을 닫고 여기서 LOT를 선택해 주세요.")
-            defect_lot_to_open = st.selectbox(
-                "불량 상세를 확인할 LOT",
-                defect_lots_in_view,
-                format_func=lambda x: f"{x} · 불량 {defect_totals.get(x, 0):,}개",
-                key="material_status_defect_direct_lot",
-            )
-            if st.button("🔎 선택 LOT 불량 상세 팝업 열기", key="material_status_defect_direct_open", use_container_width=True):
-                show_material_defect_detail_dialog(defect_lot_to_open)
+    # 전체 화면에서도 LOT 클릭 → 상세 팝업이 가능하도록, 표와 팝업을
+    # 동일한 브라우저 컴포넌트 안에서 처리합니다. Streamlit st.dataframe의
+    # 확대 모드는 Python dialog를 위에 표시할 수 없으므로 사용하지 않습니다.
+    # 표의 7개 열·값·필터 및 기존 MongoDB 집계/저장 로직은 유지합니다.
+    defect_details = {}
+    if defect_totals:
+        defect_records = get_toss_collection().find({
+            "lot_no": {"$in": [lot for lot in visible_lots if defect_totals.get(lot, 0) > 0]},
+            "record_type": "machining_defect",
+            "is_cancelled": {"$ne": True},
+            "status": {"$ne": "cancelled"},
+        }).sort([("defect_at", -1), ("_id", -1)])
+        for record in defect_records:
+            defect_details.setdefault(str(record.get("lot_no", "")), []).append({
+                "qty": to_int_safe(record.get("machining_defect_qty"), 0),
+                "date": str(record.get("defect_date") or "-"),
+                "machine": str(record.get("defect_machine") or "-"),
+                "operator": str(record.get("defect_operator") or "-"),
+                "worker": str(record.get("defect_worker") or "-"),
+                "reason": str(record.get("defect_reason") or "-"),
+                "registered": str(record.get("defect_at") or record.get("created_at") or "-"),
+            })
+    status_table_rows = display.fillna("").astype(str).to_dict(orient="records")
+    render_material_status_fullscreen_table(status_table_rows, defect_details, defect_totals)
+    st.caption(f"전체 {len(df):,}건 / 표시 {len(visible):,}건 · 열 제목을 클릭하면 정렬됩니다. 표의 ⛶ 전체화면 버튼을 누른 뒤 LOT를 클릭하면 불량 내역이 열립니다.")
     df = visible
     if df.empty: return
     lot = st.selectbox("상세 이력 조회 LOT", df["LOT"].tolist())
