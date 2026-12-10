@@ -3573,6 +3573,20 @@ def show_material_status_page():
                 show_material_defect_detail_dialog(selected_lot)
             else:
                 st.caption(f"선택한 LOT {selected_lot}에는 등록된 가공불량이 없습니다.")
+    # 전체 화면 확대 모드에서는 Streamlit의 Python 팝업이 확대 표 위에
+    # 바로 나타나지 않을 수 있습니다. 표 구조를 바꾸지 않고 별도 조회 경로를 둡니다.
+    defect_lots_in_view = [lot_no for lot_no in visible_lots if defect_totals.get(lot_no, 0) > 0]
+    if defect_lots_in_view:
+        with st.expander("⚠️ 불량 LOT 바로 조회 (전체 화면에서도 사용)", expanded=False):
+            st.caption("표를 전체 화면으로 보던 중이라면 확대 화면을 닫고 여기서 LOT를 선택해 주세요.")
+            defect_lot_to_open = st.selectbox(
+                "불량 상세를 확인할 LOT",
+                defect_lots_in_view,
+                format_func=lambda x: f"{x} · 불량 {defect_totals.get(x, 0):,}개",
+                key="material_status_defect_direct_lot",
+            )
+            if st.button("🔎 선택 LOT 불량 상세 팝업 열기", key="material_status_defect_direct_open", use_container_width=True):
+                show_material_defect_detail_dialog(defect_lot_to_open)
     df = visible
     if df.empty: return
     lot = st.selectbox("상세 이력 조회 LOT", df["LOT"].tolist())
